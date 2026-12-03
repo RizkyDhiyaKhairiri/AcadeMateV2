@@ -1,0 +1,1028 @@
+# ACADEMATE — TECHNICAL DOCUMENTATION
+
+**Project Name:** AcadeMate  
+**Product Type:** AI-Powered Academic Productivity Platform  
+**Platform:** Responsive Web Application  
+**Development Strategy:** MVP First  
+**Primary AI Model:** Google Gemini  
+**Target Market:** University Students  
+**Initial Target:** Universitas Budi Luhur
+
+---
+
+# 1. PRODUCT DEFINITION
+
+## 1.1 Product Overview
+
+AcadeMate adalah platform akademik berbasis Artificial Intelligence yang membantu mahasiswa dalam proses belajar, pengelolaan aktivitas akademik, pemahaman dokumen, dan pemantauan perkembangan akademik.
+
+AcadeMate menggabungkan AI Learning Assistant, Document Summarizer, Academic Management, GPA Analytics, dan Smart Document Scanner dalam satu ekosistem.
+
+## 1.2 Product Vision
+
+Menjadi platform pendamping akademik berbasis AI yang mempermudah mahasiswa dalam memahami materi, mengatur kegiatan akademik, dan meningkatkan efektivitas pembelajaran.
+
+## 1.3 Product Mission
+
+- Mempermudah pemahaman materi perkuliahan.
+- Menghemat waktu dalam membaca dan merangkum dokumen.
+- Membantu mahasiswa mengelola deadline.
+- Menyediakan informasi perkembangan akademik.
+- Mengintegrasikan AI dalam aktivitas pembelajaran.
+- Menyediakan pengalaman belajar lintas perangkat.
+
+## 1.4 Target Users
+
+Primary users:
+- Mahasiswa aktif.
+- Mahasiswa yang membutuhkan bantuan memahami materi.
+- Mahasiswa yang ingin mengelola aktivitas akademik.
+
+Potential future users:
+- Dosen.
+- Administrator akademik.
+- Institusi pendidikan.
+
+MVP berfokus pada mahasiswa.
+
+---
+
+# 2. PRODUCT REQUIREMENTS
+
+## 2.1 MVP Scope
+
+Prioritas awal:
+
+**P0 — Core MVP**
+1. Authentication.
+2. Academic Dashboard.
+3. AI Learning Assistant.
+4. Document Upload.
+5. AI Document Summarizer.
+6. AI Document Q&A.
+7. Academic Management.
+8. Responsive Layout.
+
+**P1 — Academic Intelligence**
+1. GPA Calculator.
+2. GPA Simulation.
+3. Smart Deadline Prioritization.
+4. Study Planner.
+5. Academic Analytics.
+
+**P2 — Extended Features**
+1. Smart Document Scanner.
+2. OCR.
+3. Academic Transcript Manager.
+4. AI Citation Assistant.
+5. Export Study Report.
+6. Offline Saved Materials.
+
+**P3 — Future Integration**
+1. Official LMS Integration.
+2. Campus SSO.
+3. Advanced Academic Analytics.
+4. Institutional Dashboard.
+
+Urutan implementasi dapat disesuaikan berdasarkan dependensi teknis dan hasil validasi pengguna.
+
+## 2.2 Functional Requirements
+
+### Authentication
+- Login dengan Google.
+- Logout.
+- Session management.
+- Protected routes.
+- User profile.
+- Role-based access jika dibutuhkan.
+
+### Dashboard
+- Informasi pengguna.
+- Ringkasan aktivitas akademik.
+- Jadwal kuliah.
+- Deadline terdekat.
+- Progress belajar.
+- Shortcut fitur AI.
+- Ringkasan IP/IPK jika data tersedia.
+
+### AI Assistant
+- Mengirim pertanyaan.
+- Menerima jawaban Gemini.
+- Streaming response jika didukung.
+- Riwayat percakapan.
+- Konteks dokumen.
+- Referensi sumber.
+- Penanganan error dan retry.
+
+### Summarizer
+- Upload file.
+- Validasi file.
+- Ekstraksi dokumen.
+- Pilihan tingkat detail.
+- Rangkuman per bab.
+- Key points.
+- Definitions.
+- Formula extraction.
+- Export hasil.
+
+### Academic Planner
+- Tambah, edit, hapus aktivitas.
+- Pengelolaan deadline.
+- Kalender.
+- Reminder.
+- Prioritas aktivitas.
+
+### GPA Analytics
+- Input mata kuliah.
+- Input SKS.
+- Input nilai.
+- Kalkulasi IP.
+- Kalkulasi IPK berdasarkan data yang tersedia.
+- Simulasi nilai target.
+
+Aturan perhitungan harus mengikuti pedoman akademik resmi yang telah diverifikasi. Jangan mengasumsikan skala nilai atau aturan SKS kampus.
+
+### Scanner
+- Camera permission.
+- Capture image.
+- Import image.
+- Page detection.
+- Perspective correction.
+- Multi-page scan.
+- PDF export.
+- Optional OCR.
+
+### LMS
+- Manual import untuk MVP.
+- Adapter interface untuk LMS.
+- Future official API integration.
+- Future SSO/LTI integration apabila tersedia dan diizinkan.
+
+---
+
+# 3. NON-FUNCTIONAL REQUIREMENTS
+
+## 3.1 Performance
+Target:
+- LCP <= 2.5 seconds.
+- INP <= 200 ms.
+- CLS <= 0.1.
+- Lighthouse scores 90+ sebagai target evaluasi.
+
+## 3.2 Security
+- Server-side API key management.
+- Secure authentication.
+- Authorization per user.
+- File validation.
+- Rate limiting.
+- Private storage.
+- Secure environment configuration.
+- Data isolation.
+- Safe logging.
+
+## 3.3 Scalability
+- Modular backend.
+- Background jobs.
+- Database indexing.
+- Pagination.
+- Caching.
+- Stateless API where practical.
+- Storage abstraction.
+
+## 3.4 Maintainability
+- Feature-based frontend.
+- Domain-based backend.
+- Shared schemas where appropriate.
+- Type safety.
+- Automated tests.
+- API documentation.
+- Database migrations.
+
+## 3.5 Accessibility
+- Keyboard navigation.
+- Screen-reader labels.
+- Sufficient contrast.
+- Reduced motion support.
+- Touch targets >= 44px.
+- Responsive text and layouts.
+
+---
+
+# 4. TECHNOLOGY STACK
+
+## Frontend
+- Next.js
+- React
+- TypeScript
+- Tailwind CSS
+- shadcn/ui
+- React Bits
+- Motion for React
+
+## Backend
+- Python
+- FastAPI
+- Pydantic
+
+## Database
+- PostgreSQL
+- pgvector
+
+## AI
+- Google Gemini API
+- Embeddings
+- RAG architecture
+
+## Authentication
+- Google OAuth 2.0
+- Secure server-side session handling
+
+## Storage
+- Supabase Storage atau Google Cloud Storage
+
+## Background Jobs
+- Redis
+- Celery atau ARQ
+
+## DevOps
+- Docker
+- GitHub Actions
+- Vercel
+- Google Cloud Run
+
+## Testing
+- Pytest
+- Playwright
+
+## Monitoring
+- Sentry
+
+---
+
+# 5. REPOSITORY ARCHITECTURE
+
+Root repository:
+
+academate/
+
+- apps/
+  - web/
+  - api/
+- packages/
+  - shared-types/
+  - ui/
+  - config/
+- infrastructure/
+  - docker/
+  - deployment/
+  - database/
+- docs/
+  - requirements/
+  - architecture/
+  - api/
+  - database/
+  - design-system/
+  - project-management/
+- scripts/
+- .github/workflows/
+- .env.example
+- .gitignore
+- docker-compose.yml
+- README.md
+- LICENSE
+
+## 5.1 Frontend Structure
+
+apps/web/src/
+
+- app/
+  - (marketing)/
+  - (auth)/
+  - (dashboard)/
+    - dashboard/
+    - assistant/
+    - materials/
+    - summarizer/
+    - planner/
+    - assignments/
+    - gpa/
+    - scanner/
+    - settings/
+- components/
+  - ui/
+  - react-bits/
+  - layout/
+  - shared/
+- features/
+  - auth/
+  - dashboard/
+  - assistant/
+  - materials/
+  - summarizer/
+  - planner/
+  - assignments/
+  - gpa/
+  - scanner/
+  - notifications/
+- hooks/
+- lib/
+- services/
+- stores/
+- types/
+- config/
+- styles/
+
+Feature modules should contain their own components, hooks, services, types, and index exports when needed.
+
+Keep route files in app/ thin. Business logic belongs in feature modules or shared services.
+
+## 5.2 Backend Structure
+
+apps/api/app/
+
+- main.py
+- core/
+  - config.py
+  - security.py
+  - database.py
+  - exceptions.py
+  - logging.py
+- api/
+  - v1/
+    - router.py
+    - endpoints/
+- modules/
+  - auth/
+  - users/
+  - students/
+  - courses/
+  - materials/
+  - ai_assistant/
+  - summarizer/
+  - planner/
+  - assignments/
+  - gpa/
+  - scanner/
+  - notifications/
+- integrations/
+  - gemini/
+  - google_oauth/
+  - storage/
+  - lms/
+- shared/
+  - dependencies/
+  - middleware/
+  - utils/
+- workers/
+  - document_worker.py
+  - summary_worker.py
+  - notification_worker.py
+
+Each backend domain module can contain:
+
+- router.py
+- schemas.py
+- models.py
+- service.py
+- repository.py
+- tests/
+
+Use repository patterns where they genuinely improve separation of concerns.
+
+---
+
+# 6. SYSTEM ARCHITECTURE
+
+## 6.1 High-Level Architecture
+
+The application consists of:
+
+1. Next.js frontend.
+2. FastAPI backend.
+3. PostgreSQL database.
+4. pgvector.
+5. Gemini API.
+6. Private object storage.
+7. Redis background processing.
+
+Frontend communicates with backend through versioned REST APIs.
+
+Backend handles:
+- Authentication validation.
+- Business logic.
+- Database operations.
+- Gemini integration.
+- File processing.
+- Authorization.
+- Usage tracking.
+
+AI provider calls must be made server-side.
+
+## 6.2 AI Request Flow
+
+User
+→ Next.js
+→ FastAPI
+→ Authentication and validation
+→ Gemini service
+→ Response processing
+→ Frontend
+
+## 6.3 Document RAG Flow
+
+1. User uploads a document.
+2. Backend validates the file.
+3. File is stored privately.
+4. Background worker extracts text.
+5. Text is divided into chunks.
+6. Embeddings are generated.
+7. Embeddings are stored in pgvector.
+8. User asks a question.
+9. Backend retrieves relevant chunks.
+10. Context is sent to Gemini.
+11. Gemini generates an answer.
+12. Backend returns the answer and source references.
+
+Each source reference should retain enough metadata to identify its document and page or section when available.
+
+## 6.4 AI Responsibilities
+
+Gemini handles:
+- Natural-language understanding.
+- Explanations.
+- Summarization.
+- Question answering.
+- Learning content generation.
+- Recommendations based on provided data.
+
+Backend deterministic logic handles:
+- GPA calculations.
+- Date calculations.
+- Deadline ordering.
+- Validation.
+- Permissions.
+- Quota calculations.
+- Numeric analytics.
+
+Never use an LLM as the sole authority for deterministic calculations.
+
+---
+
+# 7. DATABASE DESIGN GUIDELINES
+
+Use PostgreSQL with SQLAlchemy and Alembic migrations.
+
+Potential entities:
+
+- users
+- student_profiles
+- courses
+- enrollments
+- academic_terms
+- schedules
+- assignments
+- study_sessions
+- materials
+- documents
+- document_chunks
+- conversations
+- messages
+- summaries
+- grades
+- notifications
+- user_preferences
+- ai_usage_logs
+
+Relationships must be designed based on the final ERD.
+
+Important rules:
+- Use primary keys.
+- Use foreign keys.
+- Add appropriate unique constraints.
+- Add indexes for common queries.
+- Use created_at and updated_at where appropriate.
+- Apply user ownership and access control.
+- Avoid storing duplicate information unnecessarily.
+- Store vector embeddings with their associated chunk metadata.
+- Use migrations for every schema change.
+
+Do not assume this list is a finalized schema. Produce and review an ERD before implementing migrations.
+
+---
+
+# 8. API DESIGN
+
+Use REST API with version prefix:
+
+/api/v1/
+
+Suggested endpoint groups:
+
+Authentication:
+- /auth/google
+- /auth/callback
+- /auth/logout
+- /auth/me
+
+Users:
+- /users/me
+- /users/me/preferences
+
+Dashboard:
+- /dashboard/overview
+
+Courses:
+- /courses
+- /courses/{course_id}
+
+Materials:
+- /materials
+- /materials/{material_id}
+- /materials/upload
+
+AI Assistant:
+- /assistant/conversations
+- /assistant/conversations/{conversation_id}/messages
+
+Summarizer:
+- /summarizer/jobs
+- /summarizer/jobs/{job_id}
+- /summarizer/jobs/{job_id}/result
+
+Planner:
+- /planner/events
+- /planner/events/{event_id}
+
+Assignments:
+- /assignments
+- /assignments/{assignment_id}
+
+GPA:
+- /gpa/semesters
+- /gpa/calculate
+- /gpa/simulate
+
+Scanner:
+- /scanner/documents
+- /scanner/export
+
+Notifications:
+- /notifications
+- /notifications/{notification_id}
+
+Endpoint names are proposals. Finalize request/response schemas and permissions in the API specification before implementation.
+
+---
+
+# 9. UI/UX DESIGN SYSTEM
+
+## 9.1 Design Philosophy
+
+Academic Future + Clean Minimalist + Premium SaaS.
+
+The interface should feel:
+- Professional.
+- Modern.
+- Trustworthy.
+- Lightweight.
+- Easy to understand.
+- Consistent.
+- Focused on learning.
+
+## 9.2 Color Tokens
+
+Primary:
+- Navy: #172554
+- Blue: #2563EB
+- Snow: #F8FAFC
+- Slate: #E2E8F0
+- Ink: #0F172A
+
+Accent:
+- Violet: #8B5CF6
+- Teal: #14B8A6
+- Amber: #F59E0B
+- Coral: #EF4444
+
+Use semantic tokens for:
+- Background.
+- Surface.
+- Primary.
+- Secondary.
+- Muted.
+- Border.
+- Success.
+- Warning.
+- Destructive.
+
+## 9.3 Typography
+- Inter or Plus Jakarta Sans.
+- JetBrains Mono for technical text.
+
+## 9.4 Component Strategy
+- shadcn/ui: functional foundation.
+- React Bits: selected visual effects.
+- Motion: state-driven animations.
+- Tailwind: layout and responsive styling.
+
+Do not build duplicate components when an existing shared component can be reused.
+
+---
+
+# 10. RESPONSIVE DESIGN SPECIFICATION
+
+Breakpoints:
+- 320–374px: small mobile.
+- 375–639px: mobile.
+- 640–1023px: tablet.
+- 1024–1279px: desktop.
+- 1280px+: large desktop.
+
+Desktop:
+- Sidebar navigation.
+- Multi-column dashboard.
+- Full academic workspace.
+- Detailed tables.
+
+Tablet:
+- Collapsible navigation.
+- Flexible grid.
+- Reduced spacing.
+
+Mobile:
+- Bottom navigation.
+- Single-column content.
+- Card/list replacements for wide tables.
+- Full-screen AI chat.
+- Keyboard-aware composer.
+- Camera-first scanner.
+- Bottom-sheet modal where appropriate.
+- Safe-area support.
+
+Mobile bottom navigation:
+1. Home.
+2. AI.
+3. Planner.
+4. Files.
+5. Profile.
+
+Scanner mobile flow:
+1. Camera permission.
+2. Capture or gallery selection.
+3. Page detection.
+4. Perspective correction.
+5. Image preview.
+6. Add another page.
+7. Optional OCR.
+8. Export PDF.
+
+AI mobile flow:
+1. Full-screen conversation.
+2. Message history.
+3. Quick prompts.
+4. Document attachment.
+5. Streaming response.
+6. Source citations.
+7. Keyboard-aware input.
+
+## 10.1 Responsive QA Devices
+
+Test on:
+- iPhone SE 375×667.
+- iPhone 15 393×852.
+- Android 360×800.
+- Tablet 768×1024.
+- Laptop 1366×768.
+- Desktop 1920×1080.
+
+Also test intermediate widths, zoom, keyboard visibility, and orientation changes.
+
+---
+
+# 11. ANIMATION & INTERACTION
+
+Animation should enhance usability.
+
+Use:
+- Button hover and active states.
+- Card hover.
+- Page transitions.
+- Sidebar transitions.
+- Loading skeletons.
+- Toast transitions.
+- Dialog transitions.
+- AI response streaming.
+- Upload progress states.
+
+Use Motion for React when coordinated transitions are needed.
+
+Use CSS for simple hover and focus effects.
+
+Support prefers-reduced-motion.
+
+Never create fake processing progress. Show actual job status from the backend.
+
+Recommended document processing states:
+- Uploaded.
+- Validating.
+- Extracting.
+- Analyzing with Gemini.
+- Generating summary.
+- Completed.
+- Failed.
+
+---
+
+# 12. SECURITY & PRIVACY
+
+Requirements:
+- Gemini API key stored in backend environment.
+- OAuth tokens protected.
+- Secure cookies and session handling.
+- User-specific authorization.
+- Private document storage.
+- File size and type validation.
+- Rate limiting.
+- Upload quotas.
+- AI usage quotas.
+- Input sanitization.
+- Secure CORS configuration.
+- Error responses without secret leakage.
+- No passwords stored for external LMS.
+- User data deletion capability.
+
+Never trust frontend-only validation.
+
+---
+
+# 13. LMS INTEGRATION STRATEGY
+
+MVP:
+- Manual document upload.
+- Manual course information entry.
+- Manual schedule and assignment entry.
+
+Future:
+- Official LMS API.
+- Campus SSO.
+- LTI integration if supported.
+- Authorized campus data synchronization.
+
+Create an LMS adapter abstraction.
+
+Suggested components:
+- base.py
+- manual_import.py
+- campus_adapter.py
+
+Academic business logic must not depend directly on a specific LMS provider.
+
+---
+
+# 14. TESTING STRATEGY
+
+Frontend:
+- Component tests where useful.
+- Playwright end-to-end tests.
+- Responsive layout checks.
+- Accessibility checks.
+
+Backend:
+- Pytest unit tests.
+- Integration tests.
+- API validation tests.
+- Authorization tests.
+- Database tests.
+
+AI:
+- Prompt evaluation.
+- Groundedness evaluation.
+- Citation validation.
+- Document extraction tests.
+- Indonesian-language quality tests.
+- Usage and quota tests.
+
+Security:
+- Unauthorized access tests.
+- Cross-user data isolation tests.
+- File validation tests.
+- Rate limit tests.
+
+Every critical feature must have a clear acceptance test.
+
+---
+
+# 15. DEPLOYMENT ARCHITECTURE
+
+Initial deployment direction:
+
+Frontend:
+- Vercel.
+
+Backend:
+- Google Cloud Run.
+
+Database:
+- Managed PostgreSQL.
+
+Storage:
+- Supabase Storage or Google Cloud Storage.
+
+Background processing:
+- Redis and worker service.
+
+Monitoring:
+- Sentry.
+
+CI/CD:
+- GitHub Actions.
+
+Environments:
+- Local development.
+- Staging.
+- Production.
+
+Production must use separate secrets, databases, and storage configuration from local development.
+
+Deployment must include:
+- Environment configuration.
+- Database migrations.
+- Health checks.
+- Logging.
+- Monitoring.
+- Rollback plan.
+- Backup strategy.
+- Domain and HTTPS configuration.
+
+---
+
+# 16. PROJECT MANAGEMENT
+
+Methodology:
+- Agile Scrum.
+- Two-week sprints.
+
+Roles:
+- Product Owner / Project Manager.
+- Frontend Developer.
+- Backend Developer.
+- AI Engineer.
+
+Roles can be combined depending on team size.
+
+Workflow:
+Product Backlog
+→ Sprint Planning
+→ Development
+→ Testing
+→ Code Review
+→ Sprint Review
+→ Retrospective.
+
+Branching:
+- main
+- develop
+- feature/*
+- fix/*
+- hotfix/*
+
+Definition of Done:
+- Requirements satisfied.
+- UI matches design system.
+- Responsive behavior tested.
+- API validation implemented.
+- Error handling implemented.
+- Authorization tested.
+- Relevant automated tests pass.
+- No secrets committed.
+- Documentation updated.
+
+---
+
+# 17. DEVELOPMENT ROADMAP
+
+Phase 1 — Product Planning
+- PRD.
+- SRS.
+- User stories.
+- Acceptance criteria.
+
+Phase 2 — UI/UX
+- Design system.
+- Sitemap.
+- User flow.
+- Wireframes.
+- Responsive prototype.
+
+Phase 3 — Foundation
+- Monorepo.
+- Frontend initialization.
+- Backend initialization.
+- Database setup.
+- Docker.
+- Environment configuration.
+
+Phase 4 — Authentication
+- Google OAuth.
+- Session handling.
+- Protected routes.
+- User profile.
+
+Phase 5 — Dashboard
+- Overview.
+- Schedule.
+- Upcoming deadlines.
+- Academic summary.
+
+Phase 6 — AI Core
+- Gemini service.
+- Document upload.
+- Extraction.
+- Summarizer.
+- RAG.
+- Document Q&A.
+
+Phase 7 — Academic Intelligence
+- Planner.
+- Assignments.
+- GPA calculator.
+- GPA simulation.
+
+Phase 8 — Scanner
+- Camera capture.
+- Image processing.
+- PDF export.
+- OCR evaluation.
+
+Phase 9 — Integration Preparation
+- LMS adapter.
+- API documentation.
+- Official integration readiness.
+
+Phase 10 — Testing and Deployment
+- Automated testing.
+- Security review.
+- Performance optimization.
+- Staging.
+- Production.
+
+Timeline awal diperkirakan 12–17 minggu, bergantung pada kemampuan tim, ruang lingkup MVP, dan ketersediaan integrasi eksternal. Jadwal wajib diperbarui berdasarkan progres aktual.
+
+---
+
+# 18. PROJECT DOCUMENTATION SET
+
+Dokumen yang harus dipelihara:
+
+- PRD.md
+- SRS.md
+- SAD.md
+- ERD.md
+- DATABASE_SPECIFICATION.md
+- API_SPECIFICATION.md
+- UI_UX_GUIDELINES.md
+- RESPONSIVE_GUIDELINES.md
+- TEST_PLAN.md
+- DEPLOYMENT_GUIDE.md
+- PROJECT_ROADMAP.md
+- CHANGELOG.md
+- DECISION_LOG.md
+
+Dokumentasi harus mengikuti kondisi implementasi terbaru. Jangan membiarkan dokumentasi tertinggal dari kode.
+
+---
+
+# 19. ENGINEERING RULES
+
+1. Build incrementally.
+2. Keep modules independent.
+3. Avoid unnecessary abstractions.
+4. Follow established conventions.
+5. Use type-safe interfaces.
+6. Keep secrets out of source code.
+7. Validate external inputs.
+8. Use migrations for schema changes.
+9. Test critical business logic.
+10. Keep API contracts documented.
+11. Optimize for mobile and desktop.
+12. Record important technical decisions.
+13. Never claim untested code is working.
+14. Never silently remove an existing feature.
+15. Review dependency and breaking-change impacts before upgrades.
+
+---
+
+# 20. FINAL TECHNICAL PRINCIPLE
+
+AcadeMate must be developed as a modular, responsive, secure, maintainable, and scalable SaaS platform.
+
+This document is the technical source of truth for the project.
+
+If a new implementation conflicts with this document:
+1. Identify the conflict.
+2. Explain the technical consequences.
+3. Propose a solution.
+4. Record the approved decision.
+5. Update this document when the architecture or requirements change.
+
+Do not assume that proposed features, APIs, integrations, or deployments have already been implemented. Track planned, in-progress, tested, and deployed states separately.
