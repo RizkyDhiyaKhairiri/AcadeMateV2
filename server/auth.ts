@@ -13,12 +13,9 @@ export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 function loadOrCreateSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
-  if (envSecret && envSecret.length >= 32) {
-    return envSecret;
-  }
+  if (envSecret && envSecret.length >= 32) return envSecret;
   return crypto.randomBytes(32).toString('hex');
 }
-
 const SESSION_SIGNING_SECRET = loadOrCreateSessionSecret();
 
 export function hashPassword(password: string): string {
@@ -49,11 +46,11 @@ export function hashSessionToken(signedToken: string): string {
   return crypto.createHash('sha256').update(signedToken).digest('hex');
 }
 
-export function issueSessionForUser(userId: string): string {
+export async function issueSessionForUser(userId: string): Promise<string> {
   const rawToken = crypto.randomBytes(32).toString('hex');
   const sig = signTokenId(rawToken);
   const fullToken = `${rawToken}.${sig}`;
-  createSessionRecord(userId, hashSessionToken(fullToken), SESSION_TTL_MS);
+  await createSessionRecord(userId, hashSessionToken(fullToken), SESSION_TTL_MS);
   return fullToken;
 }
 
@@ -95,16 +92,11 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
 export function extractSessionToken(req: Request): string | null {
   const cookies = parseCookies(req.headers.cookie);
   const cookieToken = cookies[SESSION_COOKIE_NAME];
-  if (cookieToken && verifySignedTokenFormat(cookieToken)) {
-    return cookieToken;
-  }
-
+  if (cookieToken && verifySignedTokenFormat(cookieToken)) return cookieToken;
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const bearer = authHeader.slice(7).trim();
-    if (bearer && verifySignedTokenFormat(bearer)) {
-      return bearer;
-    }
+    if (bearer && verifySignedTokenFormat(bearer)) return bearer;
   }
   return null;
 }
@@ -136,29 +128,23 @@ export function clearSessionCookie(req: Request, res: Response): void {
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
 
-export function revokeSessionToken(token: string | null): void {
+export async function revokeSessionToken(token: string | null): Promise<void> {
   if (!token) return;
-  deleteSessionByTokenHash(hashSessionToken(token));
+  await deleteSessionByTokenHash(hashSessionToken(token));
 }
 
 export interface AuthenticatedRequest extends Request {
   authUser?: AuthUser;
 }
 
-export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const token = extractSessionToken(req);
   if (!token) {
-    return res.status(401).json({
-      error: 'Sesi login diperlukan untuk mengakses sumber daya ini.',
-      code: 'UNAUTHORIZED',
-    });
+    return res.status(401).json({ error: 'Sesi login diperlukan untuk mengakses sumber daya ini.', code: 'UNAUTHORIZED' });
   }
-  const userRow = findUserBySessionTokenHash(hashSessionToken(token));
+  const userRow = await findUserBySessionTokenHash(hashSessionToken(token));
   if (!userRow) {
-    return res.status(401).json({
-      error: 'Sesi tidak valid atau sudah kedaluwarsa. Silakan masuk kembali.',
-      code: 'SESSION_EXPIRED',
-    });
+    return res.status(401).json({ error: 'Sesi tidak valid atau sudah kedaluwarsa. Silakan masuk kembali.', code: 'SESSION_EXPIRED' });
   }
   req.authUser = rowToAuthUser(userRow);
   return next();

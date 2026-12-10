@@ -257,6 +257,18 @@ export function LoginPage({ onAuthenticated, onNavigate }: LoginPageProps) {
               <span>Masuk dengan Akun Demo UBL</span>
             </button>
           </div>
+
+          <p className="text-[10px] text-slate-400 text-center pt-1">
+            Dengan melanjutkan, Anda menyetujui{' '}
+            <button type="button" onClick={() => onNavigate('/privacy')} className="underline hover:text-slate-600">
+              Kebijakan Privasi
+            </button>{' '}
+            dan{' '}
+            <button type="button" onClick={() => onNavigate('/cookies')} className="underline hover:text-slate-600">
+              Kebijakan Cookie
+            </button>
+            .
+          </p>
         </section>
       </div>
     </div>

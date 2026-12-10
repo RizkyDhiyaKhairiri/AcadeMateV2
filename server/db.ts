@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import pg from 'pg';
 import {
   SEED_ASSIGNMENTS,
   SEED_CONVERSATIONS,
@@ -27,6 +27,8 @@ import type {
   SummaryDetailLevel,
 } from '../src/types/academic.ts';
 
+const { Pool } = pg;
+
 export interface WorkspacePayload {
   profile: StudentProfile;
   courses: Course[];
@@ -48,93 +50,102 @@ export interface StoredUserRow {
   study_program: string;
   auth_provider: 'google' | 'campus_demo' | 'email';
   created_at: string;
+  failed_attempts: number;
+  locked_until: string | null; // epoch ms as string (bigint from pg)
 }
 
+const DATABASE_URL = process.env.DATABASE_URL;
+if (!DATABASE_URL) {
+  throw new Error('DATABASE_URL belum diatur. Set variabel environment ini sebelum menjalankan server.');
+}
+
+const pool = new Pool({ connectionString: DATABASE_URL });
+
+// File storage masih lokal (disk) — HANYA berfungsi di lingkungan dengan disk persisten
+// (laptop, atau Render/SnapDeploy). Di Vercel serverless, folder ini TIDAK permanen.
 const DATA_ROOT = path.resolve(process.cwd(), process.env.ACAD_STORAGE_DIR || '.data');
 const UPLOADS_ROOT = path.resolve(DATA_ROOT, 'uploads');
-const DB_PATH = path.resolve(DATA_ROOT, 'academate.sqlite');
 
 function ensurePrivateStorageDirs(): void {
   fs.mkdirSync(DATA_ROOT, { recursive: true, mode: 0o700 });
   fs.mkdirSync(UPLOADS_ROOT, { recursive: true, mode: 0o700 });
 }
-
 ensurePrivateStorageDirs();
 
-const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+const LOCK_THRESHOLD = 5;
+const LOCK_DURATION_MS = 15 * 60 * 1000; // 15 menit
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    email TEXT UNIQUE NOT NULL,
-    password_hash TEXT,
-    name TEXT NOT NULL,
-    nim TEXT NOT NULL,
-    university TEXT NOT NULL,
-    faculty TEXT NOT NULL,
-    study_program TEXT NOT NULL,
-    auth_provider TEXT NOT NULL DEFAULT 'email',
-    created_at TEXT NOT NULL
-  );
+async function ensureSchema(): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      email TEXT UNIQUE NOT NULL,
+      password_hash TEXT,
+      name TEXT NOT NULL,
+      nim TEXT NOT NULL,
+      university TEXT NOT NULL,
+      faculty TEXT NOT NULL,
+      study_program TEXT NOT NULL,
+      auth_provider TEXT NOT NULL DEFAULT 'email',
+      created_at TEXT NOT NULL,
+      failed_attempts INTEGER NOT NULL DEFAULT 0,
+      locked_until BIGINT
+    );
 
-  CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    expires_at INTEGER NOT NULL,
-    created_at TEXT NOT NULL
-  );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at BIGINT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 
-  CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
-  CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+    CREATE TABLE IF NOT EXISTS workspaces (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      payload_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
 
-  CREATE TABLE IF NOT EXISTS workspaces (
-    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    payload_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
+    CREATE TABLE IF NOT EXISTS documents (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      course_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      file_type TEXT NOT NULL,
+      file_size_bytes INTEGER NOT NULL,
+      storage_path TEXT,
+      stage TEXT NOT NULL,
+      error_message TEXT,
+      page_count INTEGER NOT NULL DEFAULT 1,
+      offline_saved BOOLEAN NOT NULL DEFAULT true,
+      summaries_json TEXT NOT NULL DEFAULT '{}',
+      uploaded_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_documents_user_id ON documents(user_id);
 
-  CREATE TABLE IF NOT EXISTS documents (
-    id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    course_id TEXT NOT NULL,
-    title TEXT NOT NULL,
-    file_name TEXT NOT NULL,
-    file_type TEXT NOT NULL,
-    file_size_bytes INTEGER NOT NULL,
-    storage_path TEXT,
-    stage TEXT NOT NULL,
-    error_message TEXT,
-    page_count INTEGER NOT NULL DEFAULT 1,
-    offline_saved INTEGER NOT NULL DEFAULT 1,
-    summaries_json TEXT NOT NULL DEFAULT '{}',
-    uploaded_at TEXT NOT NULL
-  );
+    CREATE TABLE IF NOT EXISTS document_chunks (
+      id TEXT PRIMARY KEY,
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      document_title TEXT NOT NULL,
+      page_or_section TEXT NOT NULL,
+      chunk_index INTEGER NOT NULL,
+      content TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_chunks_doc_user ON document_chunks(document_id, user_id);
 
-  CREATE INDEX IF NOT EXISTS idx_documents_user_id ON documents(user_id);
-
-  CREATE TABLE IF NOT EXISTS document_chunks (
-    id TEXT PRIMARY KEY,
-    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    document_title TEXT NOT NULL,
-    page_or_section TEXT NOT NULL,
-    chunk_index INTEGER NOT NULL,
-    content TEXT NOT NULL
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_chunks_doc_user ON document_chunks(document_id, user_id);
-
-  CREATE TABLE IF NOT EXISTS ai_usage_logs (
-    id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    endpoint TEXT NOT NULL,
-    prompt_tokens INTEGER NOT NULL DEFAULT 0,
-    output_tokens INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-  );
-`);
+    CREATE TABLE IF NOT EXISTS ai_usage_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      endpoint TEXT NOT NULL,
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+  `);
+}
 
 export const DEMO_USER_ID = SEED_PROFILE.id;
 
@@ -167,13 +178,9 @@ export function savePrivateUploadedBytes(userId: string, docId: string, ext: str
 export function deletePrivateUploadedFile(storagePath: string | null | undefined): void {
   if (!storagePath) return;
   const resolved = path.resolve(DATA_ROOT, storagePath);
-  if (!resolved.startsWith(UPLOADS_ROOT + path.sep)) {
-    return;
-  }
+  if (!resolved.startsWith(UPLOADS_ROOT + path.sep)) return;
   try {
-    if (fs.existsSync(resolved)) {
-      fs.unlinkSync(resolved);
-    }
+    if (fs.existsSync(resolved)) fs.unlinkSync(resolved);
   } catch {
     // Ignore file cleanup failure after DB record removal
   }
@@ -192,30 +199,26 @@ export function rowToAuthUser(row: StoredUserRow): AuthUser {
   };
 }
 
-export function ensureDemoSeeded(): void {
-  const existing = db
-    .prepare('SELECT id FROM users WHERE id = ?')
-    .get(DEMO_USER_ID) as { id: string } | undefined;
-
-  if (existing) {
-    return;
-  }
+export async function ensureDemoSeeded(): Promise<void> {
+  const existing = await pool.query('SELECT id FROM users WHERE id = $1', [DEMO_USER_ID]);
+  if (existing.rows.length > 0) return;
 
   const now = new Date().toISOString();
-  db.prepare(`
-    INSERT INTO users (id, email, password_hash, name, nim, university, faculty, study_program, auth_provider, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    SEED_PROFILE.id,
-    SEED_PROFILE.email.toLowerCase(),
-    null,
-    SEED_PROFILE.name,
-    SEED_PROFILE.nim,
-    SEED_PROFILE.university,
-    SEED_PROFILE.faculty,
-    SEED_PROFILE.studyProgram,
-    'campus_demo',
-    now
+  await pool.query(
+    `INSERT INTO users (id, email, password_hash, name, nim, university, faculty, study_program, auth_provider, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [
+      SEED_PROFILE.id,
+      SEED_PROFILE.email.toLowerCase(),
+      null,
+      SEED_PROFILE.name,
+      SEED_PROFILE.nim,
+      SEED_PROFILE.university,
+      SEED_PROFILE.faculty,
+      SEED_PROFILE.studyProgram,
+      'campus_demo',
+      now,
+    ]
   );
 
   const initialWorkspace: WorkspacePayload = {
@@ -227,76 +230,51 @@ export function ensureDemoSeeded(): void {
     semesters: SEED_SEMESTERS,
     scannedPages: [],
   };
-
-  db.prepare(`
-    INSERT INTO workspaces (user_id, payload_json, updated_at)
-    VALUES (?, ?, ?)
-  `).run(DEMO_USER_ID, JSON.stringify(initialWorkspace), now);
-
-  const insertDoc = db.prepare(`
-    INSERT INTO documents (id, user_id, course_id, title, file_name, file_type, file_size_bytes, storage_path, stage, error_message, page_count, offline_saved, summaries_json, uploaded_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertChunk = db.prepare(`
-    INSERT INTO document_chunks (id, document_id, user_id, document_title, page_or_section, chunk_index, content)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
+  await pool.query(
+    `INSERT INTO workspaces (user_id, payload_json, updated_at) VALUES ($1,$2,$3)`,
+    [DEMO_USER_ID, JSON.stringify(initialWorkspace), now]
+  );
 
   for (const doc of SEED_DOCUMENTS) {
-    insertDoc.run(
-      doc.id,
-      DEMO_USER_ID,
-      doc.courseId,
-      doc.title,
-      doc.fileName,
-      doc.fileType,
-      doc.fileSizeBytes,
-      null,
-      doc.stage,
-      null,
-      doc.pageCount,
-      doc.offlineSaved ? 1 : 0,
-      JSON.stringify(doc.summaries ?? {}),
-      doc.uploadedAt
+    await pool.query(
+      `INSERT INTO documents (id, user_id, course_id, title, file_name, file_type, file_size_bytes, storage_path, stage, error_message, page_count, offline_saved, summaries_json, uploaded_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [
+        doc.id, DEMO_USER_ID, doc.courseId, doc.title, doc.fileName, doc.fileType,
+        doc.fileSizeBytes, null, doc.stage, null, doc.pageCount,
+        doc.offlineSaved, JSON.stringify(doc.summaries ?? {}), doc.uploadedAt,
+      ]
     );
-
     for (const chunk of doc.chunks) {
-      insertChunk.run(
-        `${DEMO_USER_ID}:${chunk.id}`,
-        doc.id,
-        DEMO_USER_ID,
-        chunk.documentTitle,
-        chunk.pageOrSection,
-        chunk.chunkIndex,
-        chunk.content
+      await pool.query(
+        `INSERT INTO document_chunks (id, document_id, user_id, document_title, page_or_section, chunk_index, content)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [`${DEMO_USER_ID}:${chunk.id}`, doc.id, DEMO_USER_ID, chunk.documentTitle, chunk.pageOrSection, chunk.chunkIndex, chunk.content]
       );
     }
   }
 }
 
-ensureDemoSeeded();
+await ensureSchema();
+await ensureDemoSeeded();
 
-export function findUserByEmail(email: string): StoredUserRow | null {
-  const row = db
-    .prepare('SELECT * FROM users WHERE email = ?')
-    .get(email.trim().toLowerCase()) as StoredUserRow | undefined;
-  return row ?? null;
+export async function findUserByEmail(email: string): Promise<StoredUserRow | null> {
+  const res = await pool.query('SELECT * FROM users WHERE email = $1', [email.trim().toLowerCase()]);
+  return (res.rows[0] as StoredUserRow) ?? null;
 }
 
-export function findUserById(userId: string): StoredUserRow | null {
-  const row = db
-    .prepare('SELECT * FROM users WHERE id = ?')
-    .get(userId) as StoredUserRow | undefined;
-  return row ?? null;
+export async function findUserById(userId: string): Promise<StoredUserRow | null> {
+  const res = await pool.query('SELECT * FROM users WHERE id = $1', [userId]);
+  return (res.rows[0] as StoredUserRow) ?? null;
 }
 
-export function createUserAccount(input: {
+export async function createUserAccount(input: {
   email: string;
   passwordHash: string;
   name: string;
   nim: string;
   studyProgram: string;
-}): StoredUserRow {
+}): Promise<StoredUserRow> {
   const userId = `stu-${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   const cleanEmail = input.email.trim().toLowerCase();
@@ -304,20 +282,10 @@ export function createUserAccount(input: {
   const cleanNim = input.nim.trim().slice(0, 32) || '2511500000';
   const cleanProgram = input.studyProgram.trim().slice(0, 100) || 'Teknik Informatika (S1)';
 
-  db.prepare(`
-    INSERT INTO users (id, email, password_hash, name, nim, university, faculty, study_program, auth_provider, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    userId,
-    cleanEmail,
-    input.passwordHash,
-    cleanName,
-    cleanNim,
-    'Universitas Budi Luhur',
-    'Fakultas Teknologi Informasi',
-    cleanProgram,
-    'email',
-    now
+  await pool.query(
+    `INSERT INTO users (id, email, password_hash, name, nim, university, faculty, study_program, auth_provider, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [userId, cleanEmail, input.passwordHash, cleanName, cleanNim, 'Universitas Budi Luhur', 'Fakultas Teknologi Informasi', cleanProgram, 'email', now]
   );
 
   const starterProfile: StudentProfile = {
@@ -332,68 +300,78 @@ export function createUserAccount(input: {
     targetIpk: 3.75,
     authProvider: 'email',
   };
-
   const starterWorkspace: WorkspacePayload = {
     profile: starterProfile,
     courses: [],
     assignments: [],
     studySessions: [],
     conversations: [],
-    semesters: [
-      {
-        id: `sem-${Date.now()}`,
-        semesterNumber: 1,
-        label: 'Semester 1',
-        courses: [],
-      },
-    ],
+    semesters: [{ id: `sem-${Date.now()}`, semesterNumber: 1, label: 'Semester 1', courses: [] }],
     scannedPages: [],
   };
+  await pool.query(
+    `INSERT INTO workspaces (user_id, payload_json, updated_at) VALUES ($1,$2,$3)`,
+    [userId, JSON.stringify(starterWorkspace), now]
+  );
 
-  db.prepare(`
-    INSERT INTO workspaces (user_id, payload_json, updated_at)
-    VALUES (?, ?, ?)
-  `).run(userId, JSON.stringify(starterWorkspace), now);
-
-  return findUserById(userId)!;
+  return (await findUserById(userId))!;
 }
 
-export function createSessionRecord(userId: string, tokenHash: string, ttlMs: number): void {
+// ---------- Lockout login (brute-force protection) ----------
+
+export async function recordFailedLogin(userId: string): Promise<{ lockedUntil: number | null }> {
+  const res = await pool.query(
+    `UPDATE users SET failed_attempts = failed_attempts + 1 WHERE id = $1 RETURNING failed_attempts`,
+    [userId]
+  );
+  const attempts = res.rows[0]?.failed_attempts ?? 0;
+  if (attempts >= LOCK_THRESHOLD) {
+    const lockedUntil = Date.now() + LOCK_DURATION_MS;
+    await pool.query(
+      `UPDATE users SET locked_until = $1, failed_attempts = 0 WHERE id = $2`,
+      [lockedUntil, userId]
+    );
+    return { lockedUntil };
+  }
+  return { lockedUntil: null };
+}
+
+export async function resetLoginAttempts(userId: string): Promise<void> {
+  await pool.query('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1', [userId]);
+}
+
+// ---------- Sessions ----------
+
+export async function createSessionRecord(userId: string, tokenHash: string, ttlMs: number): Promise<void> {
   const nowIso = new Date().toISOString();
   const expiresAt = Date.now() + ttlMs;
-  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
-  db.prepare(`
-    INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
-    VALUES (?, ?, ?, ?)
-  `).run(tokenHash, userId, expiresAt, nowIso);
+  await pool.query('DELETE FROM sessions WHERE expires_at <= $1', [Date.now()]);
+  await pool.query(
+    `INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES ($1,$2,$3,$4)`,
+    [tokenHash, userId, expiresAt, nowIso]
+  );
 }
 
-export function findUserBySessionTokenHash(tokenHash: string): StoredUserRow | null {
-  const row = db
-    .prepare(`
-      SELECT u.*
-      FROM sessions s
-      JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ? AND s.expires_at > ?
-    `)
-    .get(tokenHash, Date.now()) as StoredUserRow | undefined;
-  return row ?? null;
+export async function findUserBySessionTokenHash(tokenHash: string): Promise<StoredUserRow | null> {
+  const res = await pool.query(
+    `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > $2`,
+    [tokenHash, Date.now()]
+  );
+  return (res.rows[0] as StoredUserRow) ?? null;
 }
 
-export function deleteSessionByTokenHash(tokenHash: string): void {
-  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+export async function deleteSessionByTokenHash(tokenHash: string): Promise<void> {
+  await pool.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash]);
 }
 
-export function getWorkspaceForUser(userId: string): WorkspacePayload {
-  const row = db
-    .prepare('SELECT payload_json FROM workspaces WHERE user_id = ?')
-    .get(userId) as { payload_json: string } | undefined;
+// ---------- Workspace ----------
 
-  if (row) {
-    return JSON.parse(row.payload_json) as WorkspacePayload;
+export async function getWorkspaceForUser(userId: string): Promise<WorkspacePayload> {
+  const res = await pool.query('SELECT payload_json FROM workspaces WHERE user_id = $1', [userId]);
+  if (res.rows[0]) {
+    return JSON.parse(res.rows[0].payload_json) as WorkspacePayload;
   }
-
-  const user = findUserById(userId);
+  const user = await findUserById(userId);
   const fallback: WorkspacePayload = {
     profile: {
       id: userId,
@@ -414,75 +392,46 @@ export function getWorkspaceForUser(userId: string): WorkspacePayload {
     semesters: [],
     scannedPages: [],
   };
-  saveWorkspaceForUser(userId, fallback);
+  await saveWorkspaceForUser(userId, fallback);
   return fallback;
 }
 
-export function saveWorkspaceForUser(userId: string, payload: WorkspacePayload): void {
-  const safePayload: WorkspacePayload = {
-    ...payload,
-    profile: {
-      ...payload.profile,
-      id: userId,
-    },
-  };
-  db.prepare(`
-    INSERT INTO workspaces (user_id, payload_json, updated_at)
-    VALUES (?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at
-  `).run(userId, JSON.stringify(safePayload), new Date().toISOString());
+export async function saveWorkspaceForUser(userId: string, payload: WorkspacePayload): Promise<void> {
+  const safePayload: WorkspacePayload = { ...payload, profile: { ...payload.profile, id: userId } };
+  await pool.query(
+    `INSERT INTO workspaces (user_id, payload_json, updated_at) VALUES ($1,$2,$3)
+     ON CONFLICT (user_id) DO UPDATE SET payload_json = EXCLUDED.payload_json, updated_at = EXCLUDED.updated_at`,
+    [userId, JSON.stringify(safePayload), new Date().toISOString()]
+  );
 }
 
-export function resetDemoWorkspaceForUser(userId: string): WorkspacePayload {
+export async function resetDemoWorkspaceForUser(userId: string): Promise<WorkspacePayload> {
   if (userId !== DEMO_USER_ID) {
     return getWorkspaceForUser(userId);
   }
 
-  const existingDocs = db
-    .prepare('SELECT storage_path FROM documents WHERE user_id = ?')
-    .all(userId) as Array<{ storage_path: string | null }>;
-  for (const row of existingDocs) {
+  const existingDocs = await pool.query('SELECT storage_path FROM documents WHERE user_id = $1', [userId]);
+  for (const row of existingDocs.rows as Array<{ storage_path: string | null }>) {
     deletePrivateUploadedFile(row.storage_path);
   }
-  db.prepare('DELETE FROM document_chunks WHERE user_id = ?').run(userId);
-  db.prepare('DELETE FROM documents WHERE user_id = ?').run(userId);
-
-  const insertDoc = db.prepare(`
-    INSERT INTO documents (id, user_id, course_id, title, file_name, file_type, file_size_bytes, storage_path, stage, error_message, page_count, offline_saved, summaries_json, uploaded_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertChunk = db.prepare(`
-    INSERT INTO document_chunks (id, document_id, user_id, document_title, page_or_section, chunk_index, content)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
+  await pool.query('DELETE FROM document_chunks WHERE user_id = $1', [userId]);
+  await pool.query('DELETE FROM documents WHERE user_id = $1', [userId]);
 
   for (const doc of SEED_DOCUMENTS) {
-    insertDoc.run(
-      doc.id,
-      DEMO_USER_ID,
-      doc.courseId,
-      doc.title,
-      doc.fileName,
-      doc.fileType,
-      doc.fileSizeBytes,
-      null,
-      doc.stage,
-      null,
-      doc.pageCount,
-      doc.offlineSaved ? 1 : 0,
-      JSON.stringify(doc.summaries ?? {}),
-      doc.uploadedAt
+    await pool.query(
+      `INSERT INTO documents (id, user_id, course_id, title, file_name, file_type, file_size_bytes, storage_path, stage, error_message, page_count, offline_saved, summaries_json, uploaded_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [
+        doc.id, DEMO_USER_ID, doc.courseId, doc.title, doc.fileName, doc.fileType,
+        doc.fileSizeBytes, null, doc.stage, null, doc.pageCount,
+        doc.offlineSaved, JSON.stringify(doc.summaries ?? {}), doc.uploadedAt,
+      ]
     );
-
     for (const chunk of doc.chunks) {
-      insertChunk.run(
-        `${DEMO_USER_ID}:${chunk.id}`,
-        doc.id,
-        DEMO_USER_ID,
-        chunk.documentTitle,
-        chunk.pageOrSection,
-        chunk.chunkIndex,
-        chunk.content
+      await pool.query(
+        `INSERT INTO document_chunks (id, document_id, user_id, document_title, page_or_section, chunk_index, content)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [`${DEMO_USER_ID}:${chunk.id}`, doc.id, DEMO_USER_ID, chunk.documentTitle, chunk.pageOrSection, chunk.chunkIndex, chunk.content]
       );
     }
   }
@@ -496,105 +445,62 @@ export function resetDemoWorkspaceForUser(userId: string): WorkspacePayload {
     semesters: SEED_SEMESTERS,
     scannedPages: [],
   };
-  saveWorkspaceForUser(userId, reset);
+  await saveWorkspaceForUser(userId, reset);
   return reset;
 }
 
-export function upsertDocumentForUser(
+// ---------- Documents ----------
+
+export async function upsertDocumentForUser(
   userId: string,
   doc: MaterialDocument,
   storagePath: string | null = null
-): void {
-  db.prepare(`
-    INSERT INTO documents (
-      id, user_id, course_id, title, file_name, file_type, file_size_bytes,
-      storage_path, stage, error_message, page_count, offline_saved, summaries_json, uploaded_at
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      course_id = excluded.course_id,
-      title = excluded.title,
-      file_name = excluded.file_name,
-      file_type = excluded.file_type,
-      file_size_bytes = excluded.file_size_bytes,
-      storage_path = COALESCE(excluded.storage_path, documents.storage_path),
-      stage = excluded.stage,
-      error_message = excluded.error_message,
-      page_count = excluded.page_count,
-      offline_saved = excluded.offline_saved,
-      summaries_json = excluded.summaries_json
-    WHERE documents.user_id = excluded.user_id
-  `).run(
-    doc.id,
-    userId,
-    doc.courseId,
-    doc.title,
-    doc.fileName,
-    doc.fileType,
-    doc.fileSizeBytes,
-    storagePath,
-    doc.stage,
-    doc.errorMessage ?? null,
-    doc.pageCount,
-    doc.offlineSaved ? 1 : 0,
-    JSON.stringify(doc.summaries ?? {}),
-    doc.uploadedAt
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO documents (
+       id, user_id, course_id, title, file_name, file_type, file_size_bytes,
+       storage_path, stage, error_message, page_count, offline_saved, summaries_json, uploaded_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+     ON CONFLICT (id) DO UPDATE SET
+       course_id = EXCLUDED.course_id,
+       title = EXCLUDED.title,
+       file_name = EXCLUDED.file_name,
+       file_type = EXCLUDED.file_type,
+       file_size_bytes = EXCLUDED.file_size_bytes,
+       storage_path = COALESCE(EXCLUDED.storage_path, documents.storage_path),
+       stage = EXCLUDED.stage,
+       error_message = EXCLUDED.error_message,
+       page_count = EXCLUDED.page_count,
+       offline_saved = EXCLUDED.offline_saved,
+       summaries_json = EXCLUDED.summaries_json
+     WHERE documents.user_id = EXCLUDED.user_id`,
+    [
+      doc.id, userId, doc.courseId, doc.title, doc.fileName, doc.fileType, doc.fileSizeBytes,
+      storagePath, doc.stage, doc.errorMessage ?? null, doc.pageCount, doc.offlineSaved,
+      JSON.stringify(doc.summaries ?? {}), doc.uploadedAt,
+    ]
   );
 
-  db.prepare('DELETE FROM document_chunks WHERE document_id = ? AND user_id = ?').run(doc.id, userId);
-
-  const insertChunk = db.prepare(`
-    INSERT INTO document_chunks (id, document_id, user_id, document_title, page_or_section, chunk_index, content)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
+  await pool.query('DELETE FROM document_chunks WHERE document_id = $1 AND user_id = $2', [doc.id, userId]);
 
   for (const chunk of doc.chunks) {
-    insertChunk.run(
-      `${userId}:${chunk.id}`,
-      doc.id,
-      userId,
-      chunk.documentTitle,
-      chunk.pageOrSection,
-      chunk.chunkIndex,
-      chunk.content
+    await pool.query(
+      `INSERT INTO document_chunks (id, document_id, user_id, document_title, page_or_section, chunk_index, content)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [`${userId}:${chunk.id}`, doc.id, userId, chunk.documentTitle, chunk.pageOrSection, chunk.chunkIndex, chunk.content]
     );
   }
 }
 
-export function listDocumentsForUser(userId: string): MaterialDocument[] {
-  const docRows = db
-    .prepare('SELECT * FROM documents WHERE user_id = ? ORDER BY uploaded_at DESC')
-    .all(userId) as Array<{
-      id: string;
-      course_id: string;
-      title: string;
-      file_name: string;
-      file_type: MaterialDocument['fileType'];
-      file_size_bytes: number;
-      stage: ProcessingStage;
-      error_message: string | null;
-      page_count: number;
-      offline_saved: number;
-      summaries_json: string;
-      uploaded_at: string;
-    }>;
-
-  const chunkRows = db
-    .prepare('SELECT * FROM document_chunks WHERE user_id = ? ORDER BY chunk_index ASC')
-    .all(userId) as Array<{
-      id: string;
-      document_id: string;
-      document_title: string;
-      page_or_section: string;
-      chunk_index: number;
-      content: string;
-    }>;
+export async function listDocumentsForUser(userId: string): Promise<MaterialDocument[]> {
+  const docRes = await pool.query('SELECT * FROM documents WHERE user_id = $1 ORDER BY uploaded_at DESC', [userId]);
+  const chunkRes = await pool.query('SELECT * FROM document_chunks WHERE user_id = $1 ORDER BY chunk_index ASC', [userId]);
 
   const chunksByDoc = new Map<string, DocumentChunk[]>();
-  for (const ch of chunkRows) {
+  for (const ch of chunkRes.rows) {
     const arr = chunksByDoc.get(ch.document_id) ?? [];
     arr.push({
-      id: ch.id.replace(`${userId}:`, ''),
+      id: String(ch.id).replace(`${userId}:`, ''),
       documentId: ch.document_id,
       documentTitle: ch.document_title,
       pageOrSection: ch.page_or_section,
@@ -604,15 +510,15 @@ export function listDocumentsForUser(userId: string): MaterialDocument[] {
     chunksByDoc.set(ch.document_id, arr);
   }
 
-  return docRows.map((row) => ({
+  return docRes.rows.map((row: any) => ({
     id: row.id,
     courseId: row.course_id,
     title: row.title,
     fileName: row.file_name,
-    fileType: row.file_type,
+    fileType: row.file_type as MaterialDocument['fileType'],
     fileSizeBytes: row.file_size_bytes,
     uploadedAt: row.uploaded_at,
-    stage: row.stage,
+    stage: row.stage as ProcessingStage,
     errorMessage: row.error_message ?? undefined,
     pageCount: row.page_count,
     chunks: chunksByDoc.get(row.id) ?? [],
@@ -621,50 +527,29 @@ export function listDocumentsForUser(userId: string): MaterialDocument[] {
   }));
 }
 
-export function getDocumentForUser(userId: string, documentId: string): MaterialDocument | null {
-  const doc = db
-    .prepare('SELECT * FROM documents WHERE id = ? AND user_id = ?')
-    .get(documentId, userId) as {
-      id: string;
-      course_id: string;
-      title: string;
-      file_name: string;
-      file_type: MaterialDocument['fileType'];
-      file_size_bytes: number;
-      stage: ProcessingStage;
-      error_message: string | null;
-      page_count: number;
-      offline_saved: number;
-      summaries_json: string;
-      uploaded_at: string;
-    } | undefined;
-
+export async function getDocumentForUser(userId: string, documentId: string): Promise<MaterialDocument | null> {
+  const docRes = await pool.query('SELECT * FROM documents WHERE id = $1 AND user_id = $2', [documentId, userId]);
+  const doc = docRes.rows[0];
   if (!doc) return null;
 
-  const chunkRows = db
-    .prepare('SELECT * FROM document_chunks WHERE document_id = ? AND user_id = ? ORDER BY chunk_index ASC')
-    .all(documentId, userId) as Array<{
-      id: string;
-      document_id: string;
-      document_title: string;
-      page_or_section: string;
-      chunk_index: number;
-      content: string;
-    }>;
+  const chunkRes = await pool.query(
+    'SELECT * FROM document_chunks WHERE document_id = $1 AND user_id = $2 ORDER BY chunk_index ASC',
+    [documentId, userId]
+  );
 
   return {
     id: doc.id,
     courseId: doc.course_id,
     title: doc.title,
     fileName: doc.file_name,
-    fileType: doc.file_type,
+    fileType: doc.file_type as MaterialDocument['fileType'],
     fileSizeBytes: doc.file_size_bytes,
     uploadedAt: doc.uploaded_at,
-    stage: doc.stage,
+    stage: doc.stage as ProcessingStage,
     errorMessage: doc.error_message ?? undefined,
     pageCount: doc.page_count,
-    chunks: chunkRows.map((ch) => ({
-      id: ch.id.replace(`${userId}:`, ''),
+    chunks: chunkRes.rows.map((ch: any) => ({
+      id: String(ch.id).replace(`${userId}:`, ''),
       documentId: ch.document_id,
       documentTitle: ch.document_title,
       pageOrSection: ch.page_or_section,
@@ -676,72 +561,62 @@ export function getDocumentForUser(userId: string, documentId: string): Material
   };
 }
 
-export function updateDocumentSummaryForUser(
+export async function updateDocumentSummaryForUser(
   userId: string,
   documentId: string,
   summary: DocumentSummary
-): MaterialDocument | null {
-  const doc = getDocumentForUser(userId, documentId);
+): Promise<MaterialDocument | null> {
+  const doc = await getDocumentForUser(userId, documentId);
   if (!doc) return null;
   const nextSummaries = { ...doc.summaries, [summary.detailLevel]: summary };
-  db.prepare(`
-    UPDATE documents
-    SET summaries_json = ?, stage = 'Completed'
-    WHERE id = ? AND user_id = ?
-  `).run(JSON.stringify(nextSummaries), documentId, userId);
-
+  await pool.query(
+    `UPDATE documents SET summaries_json = $1, stage = 'Completed' WHERE id = $2 AND user_id = $3`,
+    [JSON.stringify(nextSummaries), documentId, userId]
+  );
   return getDocumentForUser(userId, documentId);
 }
 
-export function patchDocumentForUser(
+export async function patchDocumentForUser(
   userId: string,
   documentId: string,
   patch: { offlineSaved?: boolean; title?: string; courseId?: string }
-): MaterialDocument | null {
-  const existing = getDocumentForUser(userId, documentId);
+): Promise<MaterialDocument | null> {
+  const existing = await getDocumentForUser(userId, documentId);
   if (!existing) return null;
 
-  db.prepare(`
-    UPDATE documents
-    SET offline_saved = ?, title = ?, course_id = ?
-    WHERE id = ? AND user_id = ?
-  `).run(
-    patch.offlineSaved !== undefined ? (patch.offlineSaved ? 1 : 0) : existing.offlineSaved ? 1 : 0,
-    patch.title !== undefined ? patch.title.trim().slice(0, 160) : existing.title,
-    patch.courseId !== undefined ? patch.courseId : existing.courseId,
-    documentId,
-    userId
+  await pool.query(
+    `UPDATE documents SET offline_saved = $1, title = $2, course_id = $3 WHERE id = $4 AND user_id = $5`,
+    [
+      patch.offlineSaved !== undefined ? patch.offlineSaved : existing.offlineSaved,
+      patch.title !== undefined ? patch.title.trim().slice(0, 160) : existing.title,
+      patch.courseId !== undefined ? patch.courseId : existing.courseId,
+      documentId,
+      userId,
+    ]
   );
-
   return getDocumentForUser(userId, documentId);
 }
 
-export function deleteDocumentForUser(userId: string, documentId: string): boolean {
-  const row = db
-    .prepare('SELECT storage_path FROM documents WHERE id = ? AND user_id = ?')
-    .get(documentId, userId) as { storage_path: string | null } | undefined;
+export async function deleteDocumentForUser(userId: string, documentId: string): Promise<boolean> {
+  const row = await pool.query('SELECT storage_path FROM documents WHERE id = $1 AND user_id = $2', [documentId, userId]);
+  if (!row.rows[0]) return false;
 
-  if (!row) return false;
-
-  const result = db
-    .prepare('DELETE FROM documents WHERE id = ? AND user_id = ?')
-    .run(documentId, userId);
-
-  if (result.changes > 0) {
-    deletePrivateUploadedFile(row.storage_path);
+  const result = await pool.query('DELETE FROM documents WHERE id = $1 AND user_id = $2', [documentId, userId]);
+  if ((result.rowCount ?? 0) > 0) {
+    deletePrivateUploadedFile(row.rows[0].storage_path);
     return true;
   }
   return false;
 }
 
-export function logAiUsage(
+export async function logAiUsage(
   userId: string,
   endpoint: string,
   promptTokens: number,
   outputTokens: number
-): void {
-  db.prepare(`
-    INSERT INTO ai_usage_logs (id, user_id, endpoint, prompt_tokens, output_tokens, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(crypto.randomUUID(), userId, endpoint, promptTokens, outputTokens, new Date().toISOString());
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO ai_usage_logs (id, user_id, endpoint, prompt_tokens, output_tokens, created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+    [crypto.randomUUID(), userId, endpoint, promptTokens, outputTokens, new Date().toISOString()]
+  );
 }
