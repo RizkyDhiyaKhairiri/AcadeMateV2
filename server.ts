@@ -475,13 +475,20 @@ app.post(
           ? req.body.courseId.trim().slice(0, 64)
           : "crs-general";
 
-      // Store uploaded binary in private user-scoped directory (outside dist/public)
-      const relativeStoragePath = savePrivateUploadedBytes(
-        userId,
-        documentId,
-        ext,
-        req.file.buffer,
-      );
+      // Store uploaded binary in private user-scoped directory (outside dist/public).
+      // Non-fatal di lingkungan tanpa disk permanen (mis. Vercel serverless) —
+      // ekstraksi tetap berjalan dari buffer di memori, file asli tidak dibaca ulang.
+      let relativeStoragePath: string | null = null;
+      try {
+        relativeStoragePath = savePrivateUploadedBytes(
+          userId,
+          documentId,
+          ext,
+          req.file.buffer,
+        );
+      } catch {
+        relativeStoragePath = null;
+      }
 
       const result = await parseDocumentToChunks(
         documentId,
@@ -887,4 +894,8 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;
