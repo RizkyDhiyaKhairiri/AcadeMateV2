@@ -8,7 +8,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import multer from "multer";
-import { createServer as createViteServer } from "vite";
 import {
   clearSessionCookie,
   extractSessionToken,
@@ -876,6 +875,7 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
